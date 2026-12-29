@@ -124,3 +124,9 @@ def test_3a_probable_missing_braces_warn(case):
 def test_3a_assigned_variable_passes(case):
     target = case('prefix="a"\nprefix_log="b"\nprintf "%s\\n" "$prefix_log"\n')
     assert findings("check_idioms.py", "var-braces", target) == []
+
+
+def test_3b_all_capitals_name_passes(case):
+    # Usually an environment variable, so never assigned in the script.
+    target = case('PYTHON="python3"\nprintf "%s\\n" "$PYTHON" "$PYTHONPATH"\n')
+    assert findings("check_idioms.py", "var-braces", target) == []
