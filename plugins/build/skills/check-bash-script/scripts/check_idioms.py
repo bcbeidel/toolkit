@@ -6,6 +6,7 @@ Three rules, all WARN (style coaching):
   - printf-over-echo: `echo -e`/`echo -n`/escape-laden echo (prefer printf).
   - var-braces:       unbraced `$prefix_log` where the script assigns `prefix`
                       but never `prefix_log` (probably `${prefix}_log`).
+                      All-capitals names are ignored: usually environment.
 
 Per-rule emission is capped at 3 findings per file (noise control).
 Exit codes: 0 always (WARN-only), 64 on usage error.
@@ -34,8 +35,8 @@ _SINGLE_BRACKET_RE = re.compile(r"(?:^|[\s;&|(])\[\s")
 _ECHO_ANTI_RE = re.compile(r"(?:^|[\s;&|(])echo\s+(?:-[en]+|\S*\\[ntr\\])")
 _UNBRACED_VAR_RE = re.compile(r"(?<!\$\{)(?<!\\)\$([a-zA-Z_][a-zA-Z0-9_]{2,})")
 
-# ponytail: regexes, not a Bash parser. Variables that come from the environment
-# or a sourced file count as never assigned; single quotes are matched per line.
+# ponytail: regexes, not a Bash parser. Lowercase variables from the environment or
+# a sourced file count as never assigned; single quotes are matched per line.
 _SINGLE_QUOTED_RE = re.compile(r"""("(?:[^"\\]|\\.)*")|'[^']*'""")
 _PLAIN_STRING_RE = re.compile(r"""'[^'\n]*'|"(?:[^"\\`$\n]|\\.|\$(?!\())*\"""")
 _ASSIGN_RE = re.compile(
@@ -158,7 +159,9 @@ def _assigned_names(lines: list[str]) -> set[str]:
 def _lacks_braces(line: str, assigned: set[str]) -> bool:
     """True if an unassigned $name starts with the name of an assigned variable."""
     return any(
-        name not in assigned and any(name.startswith(a) for a in assigned)
+        name not in assigned
+        and not name.isupper()  # usually set by the environment
+        and any(name.startswith(a) for a in assigned)
         for name in _UNBRACED_VAR_RE.findall(_SINGLE_QUOTED_RE.sub(r"\1", line))
     )
 
