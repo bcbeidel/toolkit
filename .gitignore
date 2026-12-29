@@ -223,5 +223,9 @@ __marimo__/
 # Skill scanner output
 scan-output/
 
+# Test and eval output
+suite-output/
+plugins/*/evals/results/
+
 # macOS
 .DS_Store
