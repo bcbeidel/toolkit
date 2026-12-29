@@ -100,7 +100,7 @@ SCRIPTS="${SKILL_DIR}/scripts"   # resolved by Claude at invocation
 TARGETS="$ARGUMENTS"
 
 python3 "$SCRIPTS/check_secrets.py"        $TARGETS   # 1 rule:  secret (FAIL — excludes from Tier-2)
-python3 "$SCRIPTS/check_structure.py"      $TARGETS   # 7 rules: shebang/strict-mode (FAIL); header/main/main-guard/readonly/mktemp-trap (WARN)
+python3 "$SCRIPTS/check_structure.py"      $TARGETS   # 7 rules: shebang/strict-mode (FAIL); mktemp-trap (FAIL if no EXIT trap, WARN if set late); header/main/main-guard/readonly (WARN)
 python3 "$SCRIPTS/check_idioms.py"         $TARGETS   # 3 rules: bracket-test, printf-over-echo, var-braces (WARN)
 python3 "$SCRIPTS/check_safety.py"         $TARGETS   # 3 rules: eval, tmp-literal (FAIL); gnu-flags (WARN)
 python3 "$SCRIPTS/check_shellcheck.py"     $TARGETS   # 15 rules wrapping shellcheck SC codes; inapplicable if shellcheck absent
@@ -167,9 +167,9 @@ useful until these are resolved):
   `eval-of-array`, or the `ls-*` parse family — correctness bugs that
   bias every judgment dimension toward false negatives
 
-**FAIL findings that do NOT exclude from Tier-2:** `strict-mode` FAIL
-leaves a parseable bash script that judgment can still evaluate
-productively.
+**FAIL findings that do NOT exclude from Tier-2:** `strict-mode` or
+`mktemp-trap-pairing` FAIL leaves a parseable bash script that judgment
+can still evaluate productively.
 
 **WARN / inapplicable findings never exclude.** They surface in the
 report alongside Tier-2 findings.
