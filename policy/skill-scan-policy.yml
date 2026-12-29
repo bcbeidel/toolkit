@@ -1,10 +1,7 @@
-# Skill scan policy — single source of truth for scanner thresholds and rules.
+# Skill scan policy.
 #
-# The SHA256 of this file is emitted on every scan as `policy_fingerprint`
-# so the policy version in effect at gate time is recorded in workflow logs.
-#
-# When you change this file, expect the policy_fingerprint to change in
-# every subsequent scan summary — that is intentional.
+# `make scan` reads only `prohibited_extensions`. The other sections were read by
+# the GitHub scan workflows, which were removed. They are kept for reference.
 
 version: 1
 
@@ -125,7 +122,7 @@ critical_signals:
   - tool poisoning
   - tool shadowing
 
-# Coverage classes (populated by evaluate-findings.py once the scanner exposes
+# Coverage classes (not used yet: they wait for the scanner to expose
 # per-analyzer telemetry). Listed here so the policy file is the canonical
 # reference for what the gate enforces.
 coverage_classes:

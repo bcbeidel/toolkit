@@ -5,7 +5,7 @@
 ```bash
 pip install -e plugins/wiki -e ".[dev]"
 make test
-ruff check plugins/
+ruff check plugins/ tools/
 ```
 
 ### Pre-commit hooks
