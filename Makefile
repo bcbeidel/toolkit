@@ -12,8 +12,9 @@
 # GitHub runs only the free checks. Evals and the scan run here.
 
 SHELL := bash
-# macOS ships Make 3.81, which ignores .SHELLFLAGS: recipes must not rely on it.
-.SHELLFLAGS := -eu -o pipefail -c
+# .SHELLFLAGS is left unset on purpose. macOS ships Make 3.81, which ignores it, so
+# strict flags would apply only elsewhere, and there one failing eval or scan would
+# end the recipe before the rest had run. Recipes handle errors explicitly.
 MAKEFLAGS += --no-builtin-rules --no-builtin-variables --warn-undefined-variables
 .DELETE_ON_ERROR:
 .DEFAULT_GOAL := help
