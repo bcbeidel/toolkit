@@ -30,6 +30,7 @@ Routing table for filing new content and loading context. Machine-managed region
 - `.claude-plugin/` — plugin marketplace manifest; not filing target
 - `.github/` — CI config; not filing target
 - `.pytest_cache/`, `.ruff_cache/` — tool caches; ephemeral
+- `tools/` — repo scripts and their tests; not filing target
 - `plugins/` — code, not filing; has its own per-skill structure
 <!-- resolver:end -->
 

@@ -85,9 +85,9 @@ Run locally before pushing:
 
 ```bash
 export ANTHROPIC_API_KEY=<key>
-make scan PLUGIN=build      # one plugin
-make scan-all               # every plugin
-make scan-clean             # remove scan-output/
+make scan CONFIRM=yes PLUGIN=build   # one plugin (paid)
+make scan CONFIRM=yes                # every plugin (paid)
+make scan-clean                      # remove scan-output/
 ```
 
 `make scan` mirrors the CI workflow: same policy file, same hash-locked
@@ -104,7 +104,7 @@ independent, complementary signals.
 ```bash
 pip install -e plugins/wiki -e ".[dev]"
 
-python -m pytest plugins/wiki/tests/ -v
+make test
 
 ruff check plugins/
 ```

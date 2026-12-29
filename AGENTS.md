@@ -71,14 +71,23 @@ Install plugin packages and dev dependencies:
 pip install -e plugins/wiki -e ".[dev]"
 ```
 
-Run tests:
+Run every test (free):
 ```bash
-python -m pytest plugins/wiki/tests/ -v
+make test
 ```
+
+Paid commands call a model. Without `CONFIRM=yes` they only say what they would run:
+```bash
+make eval CONFIRM=yes                # evals
+make scan CONFIRM=yes PLUGIN=<name>  # security scan of one plugin; omit PLUGIN for all
+make all CONFIRM=yes                 # tests, evals and scan; exit status follows the tests only
+```
+
+Tool and model versions are pinned in `versions.mk`. Repo scripts live in `tools/`: a root `scripts/` folder would hide `plugins/wiki/scripts` from the wiki tests.
 
 Lint:
 ```bash
-ruff check plugins/
+ruff check plugins/ tools/
 ```
 
 No runtime dependencies (stdlib only). Dev dependencies in root `pyproject.toml`.
