@@ -8,14 +8,16 @@ Seven structural sub-checks against each target:
   - main-fn (WARN):             a `main` function is defined.
   - main-guard (WARN):          BASH_SOURCE sourceable guard present.
   - readonly-config (WARN):     top-level constants declared `readonly`.
-  - mktemp-trap-pairing (WARN): every mktemp preceded by a `trap ... EXIT`.
+  - mktemp-trap-pairing:        the first mktemp has a `trap ... EXIT` before it
+                                or on the next line. FAIL if there is no such
+                                trap, WARN if it comes later.
 
 Emits 7 envelopes (one per rule_id) in a JSON array, regardless of which
 rules fired. Empty findings → overall_status=pass.
 
 Exit codes:
   0  — overall_status pass / warn for every emitted envelope
-  1  — overall_status=fail (shebang or strict-mode failures)
+  1  — overall_status=fail (shebang, strict-mode or mktemp-trap-pairing)
   64 — usage error
 
 Example:
@@ -51,8 +53,28 @@ _MAIN_GUARD_RE = re.compile(
 )
 _UPPERCASE_ASSIGN_RE = re.compile(r"^[A-Z][A-Z0-9_]+=")
 _READONLY_DECL_RE = re.compile(r"^readonly\s")
-_MKTEMP_RE = re.compile(r"(?:^|[\s;|])mktemp(?:\s|$)")
-_TRAP_EXIT_RE = re.compile(r"^\s*trap\s+.*EXIT")
+
+# ponytail: regexes, not a Bash parser. Heredoc bodies and multi-line strings are
+# read as code, `bash -c '...'` is not, and a trap counts even if it never runs.
+# Text where a word is not a command: quotes (unless they hold a command
+# substitution), comments, case patterns.
+_NOT_CODE_RE = re.compile(
+    r"""'[^']*'|"(?:[^"\\`$]|\\.|\$(?!\())*"|(?<!\S)\#.*"""
+    r"""|(?:^|;;|\bin\b)\s*\(?\s*[^\s()|$`;&]+(?:\s*\|\s*[^\s()|$`;&]+)*\s*(\))"""
+)
+_ARRAY_RE = re.compile(r"=\([^()]*\)")
+_MKTEMP_RE = re.compile(
+    r"(?:^|[;&|`]|(?<!=)\(|\{\s)\s*"
+    r"(?:(?:if|elif|then|else|while|until|do|!|\{|command|\w+=[^\s(]*)\s+)*"
+    r"(?:[\w.~-]*/)*(mktemp)(?=[\s;&|)`<>]|$)",
+    re.MULTILINE,
+)
+_TRAP_EXIT_RE = re.compile(
+    r"(?:^|[;&|({]|\b(?:then|else|do)\b)[ \t]*(trap)[ \t]+(?:--[ \t]+)?(?!-\s)"
+    r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s;&|'"\\])+"""  # the action
+    r"(?:[ \t]+\w+)*?[ \t]+(?:EXIT|0)\b",
+    re.MULTILINE,
+)
 
 _RECIPE_SHEBANG = (
     "First line must be exactly `#!/usr/bin/env bash` (or `#!/bin/bash` only "
@@ -123,8 +145,10 @@ _RECIPE_READONLY_CONFIG = (
 _RECIPE_MKTEMP_TRAP = (
     "Capture the `mktemp` path in a variable and register `trap 'rm -rf "
     "\"$path\"' EXIT INT TERM` on the very next line. One trap can list "
-    "multiple paths. Without the trap, set -e exits leave orphaned temp "
-    "state across runs.\n\n"
+    "multiple paths. Registering the trap before `mktemp` also works. "
+    "Without an EXIT trap, or with one set only after other commands, a "
+    "failure under set -e leaves temp files behind. `trap ... RETURN` does "
+    "not cover those exits.\n\n"
     "Example:\n"
     "    tmpdir=\"$(mktemp -d)\"\n"
     "    trap 'rm -rf \"$tmpdir\"' EXIT INT TERM\n"
@@ -294,36 +318,43 @@ def _scan_readonly_config(path: Path, lines: list[str]) -> list[dict]:
     ]
 
 
+def _first_mktemp_line(lines: list[str]) -> int | None:
+    """Line where mktemp first runs as a command, not where it is only a word."""
+    code = "\n".join(_NOT_CODE_RE.sub(r"_\1", line) for line in lines)
+    code = _ARRAY_RE.sub(lambda m: "=_" + "\n" * m[0].count("\n"), code)
+    match = _MKTEMP_RE.search(code)
+    return code.count("\n", 0, match.start(1)) + 1 if match else None
+
+
 def _scan_mktemp_trap(path: Path, lines: list[str]) -> list[dict]:
-    first_mktemp: int | None = None
-    for lineno, line in enumerate(lines, 1):
-        if line.lstrip().startswith("#"):
-            continue
-        if _MKTEMP_RE.search(line):
-            first_mktemp = lineno
-            break
-    if first_mktemp is None:
+    mktemp_line = _first_mktemp_line(lines)
+    if mktemp_line is None:
         return []
-    first_trap: int | None = None
-    for lineno, line in enumerate(lines, 1):
-        if _TRAP_EXIT_RE.search(line):
-            first_trap = lineno
-            break
-    if first_trap is not None and first_trap <= first_mktemp:
-        return []
+    text = "\n".join(lines)
+    trap = _TRAP_EXIT_RE.search(text)
+    if trap is None:
+        status, problem = "fail", "no `trap ... EXIT`"
+        reasoning = (
+            f"`mktemp` runs at line {mktemp_line}, but the script never sets a "
+            "`trap ... EXIT`. If a later command fails, the temp file is left behind."
+        )
+    else:
+        trap_line = text.count("\n", 0, trap.start(1)) + 1
+        between = lines[mktemp_line : trap_line - 1]
+        if all(not ln.strip() or ln.lstrip().startswith("#") for ln in between):
+            return []
+        status, problem = "warn", "`trap ... EXIT` set too late"
+        reasoning = (
+            f"`mktemp` runs at line {mktemp_line}, but `trap ... EXIT` is not set "
+            f"until line {trap_line}. If a command in between fails, the temp file "
+            "is left behind."
+        )
     return [
         emit_json_finding(
             rule_id="mktemp-trap-pairing",
-            status="warn",
-            location={
-                "line": first_mktemp,
-                "context": f"{path}: mktemp without preceding trap",
-            },
-            reasoning=(
-                f"`mktemp` at line {first_mktemp} without a preceding "
-                "`trap ... EXIT`. set -e exits between mktemp and trap "
-                "leave orphaned temp state."
-            ),
+            status=status,
+            location={"line": mktemp_line, "context": f"{path}: mktemp, {problem}"},
+            reasoning=reasoning,
             recommended_changes=_RECIPE_MKTEMP_TRAP,
         )
     ]
