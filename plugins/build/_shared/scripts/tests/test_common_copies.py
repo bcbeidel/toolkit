@@ -14,7 +14,3 @@ def test_common_py_copies_are_identical():
     usual = Counter(copies.values()).most_common(1)[0][0]
     odd = [str(p.relative_to(SKILLS)) for p, text in copies.items() if text != usual]
     assert not odd, f"these copies differ from the rest: {odd}"
-
-
-def test_deliberate_failure_to_prove_ci_blocks():
-    raise AssertionError("deliberate: reverted in the next commit")
