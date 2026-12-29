@@ -1,17 +1,19 @@
-# Makefile — local entry points for the skill security scanner.
-#
-# Mirrors the CI scan workflow: same policy file, same hash-locked deps,
-# same --fail-on-severity threshold, same scan-output/<plugin>/findings.json
-# layout. A clean local scan should match what CI produces on the same SHA.
+# Makefile — local entry points for the tests, evals and security scan.
 #
 # Usage:
-#   make help                       # show targets
-#   make scan PLUGIN=build          # scan one plugin
-#   make scan-all                   # scan every plugins/<name>/
-#   make scan-clean                 # remove scan-output/
-#   make suite                      # run every test and eval together (evals cost money)
+#   make help                           # show targets
+#   make test                           # every test (free)
+#   make eval CONFIRM=yes               # evals (paid)
+#   make scan CONFIRM=yes               # security scan of every plugin (paid)
+#   make scan CONFIRM=yes PLUGIN=build  # security scan of one plugin (paid)
+#   make all CONFIRM=yes                # tests, evals and scan, one summary (paid)
+#   make scan-clean                     # remove scan-output/
+#
+# The scan uses the CI workflow's policy file, scanner version, model and
+# severity threshold.
 
 SHELL := bash
+# macOS ships Make 3.81, which ignores .SHELLFLAGS: recipes must not rely on it.
 .SHELLFLAGS := -eu -o pipefail -c
 MAKEFLAGS += --no-builtin-rules --no-builtin-variables --warn-undefined-variables
 .DELETE_ON_ERROR:
@@ -20,30 +22,49 @@ MAKEFLAGS += --no-builtin-rules --no-builtin-variables --warn-undefined-variable
 include versions.mk
 
 PLUGIN ?=
-SCAN_OUTPUT_DIR ?= scan-output
-POLICY_FILE ?= policy/skill-scan-policy.yml
-REQUIREMENTS_LOCK ?= .github/scripts/requirements.lock
-REQUIREMENTS_TXT ?= .github/scripts/requirements.txt
-SKILL_SCANNER ?= skill-scanner
-FAIL_ON_SEVERITY ?= high
-
-.PHONY: help scan scan-all scan-clean claude suite test
+ARGS ?=
+# := so that an exported CONFIRM can't approve spending. Only the command line can.
+CONFIRM := no
 
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 CLAUDE ?= claude
-SUITE_OUTPUT_DIR ?= suite-output
+SKILL_SCANNER ?= skill-scanner
+
+POLICY_FILE ?= policy/skill-scan-policy.yml
+FAIL_ON_SEVERITY ?= high
 EVAL_MAX_USD ?= 20
 EVAL_ARGS ?=
-# Named explicitly: pytest skips any directory called `build` when it recurses.
-TEST_DIRS := plugins/wiki plugins/build $(wildcard scripts)
-# importlib: test files in different skills share names. PATH: finds tools
-# installed in .venv.
-RUN_TESTS = PATH="$(CURDIR)/.venv/bin:$$PATH" $(PYTHON) -m pytest $(TEST_DIRS) --import-mode=importlib -q -rs
-EVAL_PLUGINS := $(patsubst %/evals/,%,$(wildcard plugins/*/evals/))
+
+RUN_DIR := suite-output/$(shell date +%Y-%m-%dT%H-%M-%S)
+EVAL_OUTPUT_DIR ?= $(RUN_DIR)/evals
+SCAN_OUTPUT_DIR ?= scan-output
 
 PLUGIN_DIRS := $(wildcard plugins/*)
 PLUGIN_DIR_FLAGS := $(addprefix --plugin-dir ,$(PLUGIN_DIRS))
-ARGS ?=
+EVAL_PLUGINS ?= $(patsubst plugins/%/evals/,%,$(wildcard plugins/*/evals/))
+SCAN_PLUGINS := $(if $(PLUGIN),$(PLUGIN),$(notdir $(PLUGIN_DIRS)))
+
+# Named explicitly: pytest skips any directory called `build` when it recurses.
+TEST_DIRS := plugins/wiki plugins/build tools
+# importlib: test files in different skills share names. PATH: finds tools
+# installed in .venv.
+RUN_TESTS = PATH="$(CURDIR)/.venv/bin:$$PATH" $(PYTHON) -m pytest $(TEST_DIRS) --import-mode=importlib -q -rs
+SUMMARIZE := $(PYTHON) tools/summarize_run.py
+# `make all` sets this to no and prints one summary itself.
+SUMMARY ?= yes
+
+EVAL_PLAN := evals for: $(if $(strip $(EVAL_PLUGINS)),$(EVAL_PLUGINS),none found) (paid, capped at $$$(EVAL_MAX_USD) per plugin)
+SCAN_PLAN := security scan of: $(SCAN_PLUGINS) (paid, no cost cap)
+
+# $(call require_confirm,<target>,<what it would run>)
+define require_confirm
+@if [[ "$(CONFIRM)" != "yes" ]]; then \
+	printf '%s\n' 'make $(1) would run:' $(2) 'Nothing was run. To go ahead: make $(1) CONFIRM=yes$(if $(PLUGIN), PLUGIN=$(PLUGIN))' >&2; \
+	exit 2; \
+fi
+endef
+
+.PHONY: help claude test eval scan all scan-clean
 
 help: ## Show this help and exit
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -58,79 +79,78 @@ claude: ## Launch claude with every plugins/*/ loaded (ARGS="..." for extra flag
 test: ## Run every test (free)
 	@$(RUN_TESTS)
 
-scan: ## Scan one plugin (PLUGIN=<name> required)
-	if [[ -z "$(PLUGIN)" ]]; then \
-		echo "error: PLUGIN=<name> is required" >&2; \
-		exit 2; \
-	fi
-	if [[ ! -d "plugins/$(PLUGIN)" ]]; then \
+eval: ## Run the evals (PAID: needs CONFIRM=yes; EVAL_ARGS="..." for extra flags)
+	$(call require_confirm,eval,'  $(EVAL_PLAN)')
+	@found="$$($(CLAUDE) --version 2>/dev/null | awk '{print $$1}')"; \
+	if [[ "$$found" != "$(CLAUDE_CODE_VERSION)" ]]; then \
+		echo "warning: claude is $${found:-missing}, but versions.mk pins $(CLAUDE_CODE_VERSION)" >&2; \
+	fi; \
+	for name in $(EVAL_PLUGINS); do \
+		echo "── evals: $$name ──"; \
+		$(CLAUDE) plugin eval "plugins/$$name" --ablation none --no-publish \
+			--model "$(EVAL_MODEL)" --judge-model "$(JUDGE_MODEL)" \
+			--max-cost-usd "$(EVAL_MAX_USD)" \
+			--output-dir "$(abspath $(EVAL_OUTPUT_DIR))/$$name" $(EVAL_ARGS) || true; \
+	done
+	@# The runner exits 1 for both failures and errors, so the summary reads its results.
+	@[[ "$(SUMMARY)" != "yes" ]] || $(SUMMARIZE) --evals "$(EVAL_OUTPUT_DIR)" $(EVAL_PLUGINS)
+
+# Scans a copy of the files git doesn't ignore, which is what CI sees. Caches such
+# as .pyc files in the working tree would be reported as prohibited binaries.
+scan: ## Security scan of every plugin, or one with PLUGIN=<name> (PAID: needs CONFIRM=yes)
+	@if [[ -n "$(PLUGIN)" && ! -d "plugins/$(PLUGIN)" ]]; then \
 		echo "error: plugins/$(PLUGIN) does not exist" >&2; \
 		exit 2; \
 	fi
-	if [[ -z "$${ANTHROPIC_API_KEY:-}" ]]; then \
-		echo "error: ANTHROPIC_API_KEY must be set" >&2; \
-		exit 2; \
+	$(call require_confirm,scan,'  $(SCAN_PLAN)')
+	@out="$(SCAN_OUTPUT_DIR)"; root="$$PWD"; problem=""; \
+	for name in $(SCAN_PLUGINS); do rm -rf -- "$${out:?}/$$name"; done; \
+	command -v "$(SKILL_SCANNER)" >/dev/null || problem="$(SKILL_SCANNER) is not installed (pip install --require-hashes -r .github/scripts/requirements.lock)"; \
+	[[ -n "$${ANTHROPIC_API_KEY:-}" ]] || problem="ANTHROPIC_API_KEY is not set"; \
+	if [[ -n "$$problem" ]]; then \
+		echo "scan didn't run: $$problem" >&2; \
+	else \
+		stage="$$(mktemp -d)" || exit 1; \
+		trap 'rm -rf -- "$$stage"' EXIT; \
+		for name in $(SCAN_PLUGINS); do \
+			echo "── scan: $$name ──"; \
+			mkdir -p "$$out/$$name"; \
+			result="$$(cd "$$out/$$name" && pwd)"; \
+			( set -e -o pipefail; \
+				git ls-files -coz --exclude-standard -- "plugins/$$name" \
+					| while IFS= read -r -d '' f; do [[ ! -e "$$f" ]] || printf '%s\0' "$$f"; done \
+					| tar --null -T - -cf - | tar -xf - -C "$$stage"; \
+				cd "$$stage"; \
+				PLUGIN_DIR="plugins/$$name" POLICY_FILE="$$root/$(POLICY_FILE)" \
+					FINDINGS_OUT="$$result/findings.json" \
+					bash "$$root/.github/scripts/check-prohibited-files.sh"; \
+				SKILL_SCANNER_LLM_MODEL="$(SCAN_MODEL)" \
+				SKILL_SCANNER_LLM_API_KEY="$$ANTHROPIC_API_KEY" \
+					$(SKILL_SCANNER) scan-all "plugins/$$name" --recursive --use-llm \
+					--format json --output "$$result/findings.json" \
+					--fail-on-severity $(FAIL_ON_SEVERITY) \
+			); \
+			echo "$$?" >"$$result/exit-status"; \
+		done; \
 	fi
-	@mkdir -p "$(SCAN_OUTPUT_DIR)/$(PLUGIN)"
-	@echo "── prohibited-files check ──"
-	@PLUGIN_DIR="plugins/$(PLUGIN)" \
-	 POLICY_FILE="$(POLICY_FILE)" \
-	 FINDINGS_OUT="$(SCAN_OUTPUT_DIR)/$(PLUGIN)/findings.json" \
-		bash .github/scripts/check-prohibited-files.sh
-	@echo "── skill-scanner ──"
-	SKILL_SCANNER_LLM_MODEL="$(SCAN_MODEL)" \
-	SKILL_SCANNER_LLM_API_KEY="$$ANTHROPIC_API_KEY" \
-		$(SKILL_SCANNER) scan-all \
-			"plugins/$(PLUGIN)" \
-			--recursive \
-			--use-llm \
-			--format json \
-			--output "$(SCAN_OUTPUT_DIR)/$(PLUGIN)/findings.json" \
-			--fail-on-severity $(FAIL_ON_SEVERITY)
-	@echo "findings written to $(SCAN_OUTPUT_DIR)/$(PLUGIN)/findings.json"
+	@[[ "$(SUMMARY)" != "yes" ]] || $(SUMMARIZE) --scans "$(SCAN_OUTPUT_DIR)" $(SCAN_PLUGINS)
 
-scan-all: ## Scan every plugins/<name>/
-	@echo "scanning all plugins..."
-	@for plugin in plugins/*/; do \
-		name=$$(basename $$plugin); \
-		echo "── $$name ──"; \
-		$(MAKE) --no-print-directory scan PLUGIN="$$name" || true; \
-	done
-	@# `|| true` above so one plugin's HIGH finding does not abort the rest;
-	@# each plugin's exit status is preserved in its findings.json.
-	@echo "done. review $(SCAN_OUTPUT_DIR)/<plugin>/findings.json for each plugin."
+# Evals and scans inform and never block: the exit status follows the tests only.
+all: ## Tests, evals and the security scan, with one summary (PAID: needs CONFIRM=yes)
+	$(call require_confirm,all,'  every test (free)' '  $(EVAL_PLAN)' '  $(SCAN_PLAN)')
+	@mkdir -p "$(RUN_DIR)"; \
+	$(RUN_TESTS) >"$(RUN_DIR)/tests.log" 2>&1 & \
+	tests_pid=$$!; \
+	$(MAKE) --no-print-directory eval SUMMARY=no EVAL_OUTPUT_DIR="$(RUN_DIR)/evals" || true; \
+	$(MAKE) --no-print-directory scan SUMMARY=no SCAN_OUTPUT_DIR="$(RUN_DIR)/scans" || true; \
+	tests_rc=0; wait "$$tests_pid" || tests_rc=$$?; \
+	$(SUMMARIZE) --tests "$(RUN_DIR)/tests.log" "$$tests_rc" \
+		--evals "$(RUN_DIR)/evals" $(EVAL_PLUGINS) \
+		--scans "$(RUN_DIR)/scans" $(SCAN_PLUGINS) || true; \
+	echo "Output: $(RUN_DIR)"; \
+	exit "$$tests_rc"
 
 scan-clean: ## Remove the scan-output tree
-	[[ -n "$(SCAN_OUTPUT_DIR)" ]] || { echo "SCAN_OUTPUT_DIR is empty; refusing to rm" >&2; exit 1; }
+	@[[ -n "$(SCAN_OUTPUT_DIR)" ]] || { echo "SCAN_OUTPUT_DIR is empty; refusing to rm" >&2; exit 1; }
 	rm -rf -- "$(SCAN_OUTPUT_DIR)"
 	@echo "removed $(SCAN_OUTPUT_DIR)"
-
-suite: ## Run all tests (in background) and evals; report both (EVAL_ARGS="..." for extra flags)
-	@out="$(SUITE_OUTPUT_DIR)/$$(date +%Y-%m-%dT%H-%M-%S)"; \
-	mkdir -p "$$out"; \
-	$(RUN_TESTS) >"$$out/tests.log" 2>&1 & \
-	tests_pid=$$!; \
-	eval_summary=""; \
-	for plugin in $(EVAL_PLUGINS); do \
-		name=$$(basename "$$plugin"); \
-		echo "── evals: $$name ──"; \
-		rc=0; \
-		$(CLAUDE) plugin eval "$$plugin" --ablation none --no-publish \
-			--max-cost-usd "$(EVAL_MAX_USD)" \
-			--output-dir "$$PWD/$$out/evals/$$name" $(EVAL_ARGS) || rc=$$?; \
-		case $$rc in \
-			0) result="passed" ;; \
-			1) result="failed or did not run (see the table above)" ;; \
-			2) result="partial (cost cap or sign-in)" ;; \
-			*) result="stopped (exit $$rc)" ;; \
-		esac; \
-		eval_summary="$$eval_summary  $$name: $$result"$$'\n'; \
-	done; \
-	tests_rc=0; wait "$$tests_pid" || tests_rc=$$?; \
-	echo; echo "── suite summary ──"; \
-	echo "Tests: $$(tail -n 1 "$$out/tests.log")"; \
-	[[ $$tests_rc -eq 0 ]] || echo "  details: $$out/tests.log"; \
-	echo "Evals:"; printf '%s' "$${eval_summary:-  none found$$'\n'}"; \
-	echo "Output: $$out"; \
-	exit $$tests_rc
-	@# Exit status follows the tests only; evals inform and never block.
