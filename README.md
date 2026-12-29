@@ -64,40 +64,28 @@ See each plugin's skill directory for the full skill catalogue
 
 ## Security scanning
 
-Every PR that touches `plugins/`, `policy/`, or the scanner pipeline runs
-the [Cisco AI Skill Scanner](https://github.com/cisco-ai-defense/skill-scanner)
-plus a Claude evaluator and posts a single `Skill Security Audit Report`
-comment on the PR. The gate blocks merge on `overall_severity=high` unless
-the PR carries the `security-override` label.
+The [Cisco AI Skill Scanner](https://github.com/cisco-ai-defense/skill-scanner)
+looks for adversarial content in the plugins: prompt injection, exfiltration
+and supply-chain risk. It calls a model, so it runs only on your computer,
+never on GitHub. Its results inform and don't block a merge.
 
-The scanner runs in two coupled workflows:
-
-- `.github/workflows/skill-audit-scan.yml` — `pull_request`, `contents: read`
-  only, runs against the PR head. Produces a `scan-<plugin>` artifact.
-- `.github/workflows/skill-audit-report.yml` — `workflow_run`, checks out
-  trusted `main`, posts the comment, enforces the gate.
-
-Detection rules (taxonomy, escalation signals, prohibited extensions) live
-in [`policy/skill-scan-policy.yml`](policy/skill-scan-policy.yml). The
-SHA256 of that file is recorded as `policy_fingerprint` on every scan.
-
-Run locally before pushing:
+Scan a plugin before merging a change to it, and say in the pull request what
+the scan found:
 
 ```bash
+pip install --require-hashes -r .github/scripts/requirements.lock
 export ANTHROPIC_API_KEY=<key>
 make scan CONFIRM=yes PLUGIN=build   # one plugin (paid)
 make scan CONFIRM=yes                # every plugin (paid)
 make scan-clean                      # remove scan-output/
 ```
 
-`make scan` mirrors the CI workflow: same policy file, same hash-locked
-deps in `.github/scripts/requirements.lock`, same `--fail-on-severity high`
-threshold. A clean local scan should match what CI produces on the same SHA.
+Files that plugins may not contain, such as binaries and archives, are listed
+under `prohibited_extensions` in
+[`policy/skill-scan-policy.yml`](policy/skill-scan-policy.yml).
 
-Composition with `/build:check-skill`: that skill audits authorship quality
-(structure, completeness, prompt clarity); `skill-audit-*` audits adversarial
-content (prompt injection, exfiltration, supply-chain risk). They are
-independent, complementary signals.
+`/build:check-skill` is separate: it audits authorship quality (structure,
+completeness, prompt clarity).
 
 ## Local Development
 
@@ -106,7 +94,7 @@ pip install -e plugins/wiki -e ".[dev]"
 
 make test
 
-ruff check plugins/
+ruff check plugins/ tools/
 ```
 
 ## Project Structure

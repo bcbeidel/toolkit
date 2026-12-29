@@ -9,12 +9,12 @@
 #   make all CONFIRM=yes                # tests, evals and scan, one summary (paid)
 #   make scan-clean                     # remove scan-output/
 #
-# The scan uses the CI workflow's policy file, scanner version, model and
-# severity threshold.
+# GitHub runs only the free checks. Evals and the scan run here.
 
 SHELL := bash
-# macOS ships Make 3.81, which ignores .SHELLFLAGS: recipes must not rely on it.
-.SHELLFLAGS := -eu -o pipefail -c
+# .SHELLFLAGS is left unset on purpose. macOS ships Make 3.81, which ignores it, so
+# strict flags would apply only elsewhere, and there one failing eval or scan would
+# end the recipe before the rest had run. Recipes handle errors explicitly.
 MAKEFLAGS += --no-builtin-rules --no-builtin-variables --warn-undefined-variables
 .DELETE_ON_ERROR:
 .DEFAULT_GOAL := help
@@ -95,7 +95,7 @@ eval: ## Run the evals (PAID: needs CONFIRM=yes; EVAL_ARGS="..." for extra flags
 	@# The runner exits 1 for both failures and errors, so the summary reads its results.
 	@[[ "$(SUMMARY)" != "yes" ]] || $(SUMMARIZE) --evals "$(EVAL_OUTPUT_DIR)" $(EVAL_PLUGINS)
 
-# Scans a copy of the files git doesn't ignore, which is what CI sees. Caches such
+# Scans a copy of the files git doesn't ignore, which is what ships. Caches such
 # as .pyc files in the working tree would be reported as prohibited binaries.
 scan: ## Security scan of every plugin, or one with PLUGIN=<name> (PAID: needs CONFIRM=yes)
 	@if [[ -n "$(PLUGIN)" && ! -d "plugins/$(PLUGIN)" ]]; then \
