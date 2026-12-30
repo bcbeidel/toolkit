@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import build_routing_evals  # noqa: E402
 HEADER = "id,prompt,expect,not\n"
 ROW = 'fix-it,"Look at a.sh, please",check-a,build-a\n'
 NONE_ROW = "just-asking,What is a shell?,none,\n"
+SAMPLE = "#!/bin/bash\necho \"it's $1\" \\\n  %s `x`\n"
 
 
 @pytest.fixture
@@ -23,7 +25,9 @@ def plugin(tmp_path):
     for name in ("build-a", "check-a", "check-a-chain"):
         (tmp_path / "demo" / "skills" / name).mkdir(parents=True)
         (tmp_path / "demo" / "skills" / name / "SKILL.md").touch()
-    (tmp_path / "demo" / "evals").mkdir()
+    (tmp_path / "demo" / "evals" / "files").mkdir(parents=True)
+    for name in ("a.sh", "b.sh"):
+        (tmp_path / "demo" / "evals" / "files" / name).write_text(SAMPLE)
     return tmp_path / "demo"
 
 
@@ -73,6 +77,18 @@ def test_none_forbids_every_skill(plugin):
     assert fields(grader)["max"] == 0
 
 
+def test_setup_writes_the_named_script(plugin, tmp_path):
+    out = build(plugin, ROW + NONE_ROW)
+    case = json.loads((out / "fix-it" / "case.yaml").read_text())
+    assert case["name"] == "routing-fix-it"
+    script = out / "fix-it" / case["context"]["scaffold_script"]
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    subprocess.run(["bash", str(script)], cwd=workspace, check=True)
+    assert {p.name: p.read_text() for p in workspace.iterdir()} == {"a.sh": SAMPLE}
+    assert not (out / "just-asking" / "case.yaml").exists()
+
+
 def test_rebuilding_updates_a_prompt(plugin):
     build(plugin, ROW)
     out = build(plugin, ROW.replace("a.sh", "b.sh"))
@@ -86,9 +102,12 @@ def test_leftovers_from_a_removed_row_stop_the_build(plugin):
     assert (out / "just-asking" / "prompt.md").exists()
 
 
-@pytest.mark.parametrize("bad", ["../../oops,Hi,none,\n", "typo,Hi,check-b,\n"])
+@pytest.mark.parametrize(
+    "bad",
+    ["../../oops,Hi,none,\n", "typo,Hi,check-b,\n", "lost,Fix c.sh,none,\n"],
+)
 def test_a_bad_row_writes_nothing(plugin, bad):
-    with pytest.raises(ValueError):
+    with pytest.raises((OSError, ValueError)):
         build(plugin, ROW + bad)
     assert not (plugin / "evals" / "routing").exists()
 

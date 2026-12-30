@@ -5,6 +5,9 @@ Each row asks: does this request load the right skill, and no similar one?
 Writes plugins/<plugin>/evals/routing/<id>/. That folder is generated and
 gitignored: edit the table, not the cases.
 
+A run starts in an empty folder, so a script named in a request must exist in
+plugins/<plugin>/evals/files/. The case's fixture.sh writes it into that folder.
+
 Free: it only writes files. It never deletes any. If the folder holds files the
 table no longer calls for, it stops and names them, because the runner would
 still run them. A plugin without a table is skipped.
@@ -19,11 +22,13 @@ import argparse
 import csv
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).parent.parent
 NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+SCRIPT = re.compile(r"\b[\w-]+\.sh\b")
 
 RUNS = 10
 MAX_TURNS = 3  # enough to choose a skill; the run stops before the skill does much
@@ -67,6 +72,26 @@ def case_files(row: dict, plugin: str, skills: list[str]) -> dict[str, str]:
     return files
 
 
+def fixture_files(row: dict, samples: Path) -> dict[str, str]:
+    """The setup step that writes each script the request names, if any."""
+    names = sorted(set(SCRIPT.findall(row["prompt"])))
+    if not names:
+        return {}
+    lines = ["#!/usr/bin/env bash", "set -euo pipefail"]
+    for name in names:
+        text = (samples / name).read_text(encoding="utf-8")
+        lines.append(f"printf '%s' {shlex.quote(text)} > {name}")
+    case = {
+        "schema_version": "1.1",
+        "name": f"routing-{row['id']}",
+        "context": {"scaffold_script": "fixture.sh"},
+    }
+    return {
+        "case.yaml": json.dumps(case, indent=2) + "\n",  # JSON is valid YAML
+        "fixture.sh": "\n".join(lines) + "\n",
+    }
+
+
 def build(plugin_dir: Path) -> int:
     """Write the cases and return how many there are."""
     table = plugin_dir / "evals" / "routing.csv"
@@ -84,7 +109,9 @@ def build(plugin_dir: Path) -> int:
         unknown = {row["expect"], *row["not"].split()} - {*skills, "none"}
         if unknown:
             raise ValueError(f"{row['id']}: no such skill: {sorted(unknown)}")
-        for path, text in case_files(row, plugin_dir.name, skills).items():
+        files = case_files(row, plugin_dir.name, skills)
+        files.update(fixture_files(row, plugin_dir / "evals" / "files"))
+        for path, text in files.items():
             wanted[out / row["id"] / path] = text
 
     leftover = sorted(p for p in out.rglob("*") if p.is_file() and p not in wanted)

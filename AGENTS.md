@@ -83,7 +83,7 @@ make scan CONFIRM=yes PLUGIN=<name>  # security scan of one plugin; omit PLUGIN 
 make all CONFIRM=yes                 # tests, evals and scan; exit status follows the tests only
 ```
 
-Routing evals ask whether a request loads the right skill. Each row of `plugins/<plugin>/evals/routing.csv` is one request, and the owner approves its answer. `make eval` generates the cases in `evals/routing/`; after removing or renaming a row, delete that folder. For a smaller run:
+Routing evals ask whether a request loads the right skill. Each row of `plugins/<plugin>/evals/routing.csv` is one request, and the owner approves its answer. A script named in a request needs a sample in `evals/files/`, which is written into the run's folder and never run. `make eval` generates the cases in `evals/routing/`; after removing or renaming a row, delete that folder. For a smaller run:
 ```bash
 make eval CONFIRM=yes EVAL_ARGS="--case routing-<id> --runs 1"  # one request, once
 make eval CONFIRM=yes EVAL_ARGS="--runs 1 -j 4"                 # every request, once

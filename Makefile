@@ -88,7 +88,7 @@ eval: ## Run the evals (PAID: needs CONFIRM=yes; EVAL_ARGS="..." for extra flags
 	fi; \
 	for name in $(EVAL_PLUGINS); do \
 		echo "── evals: $$name ──"; \
-		$(CLAUDE) plugin eval "plugins/$$name" --ablation none --no-publish \
+		$(CLAUDE) plugin eval "plugins/$$name" --ablation none --no-publish --scaffold \
 			--model "$(EVAL_MODEL)" --judge-model "$(JUDGE_MODEL)" \
 			--max-cost-usd "$(EVAL_MAX_USD)" \
 			--output-dir "$(abspath $(EVAL_OUTPUT_DIR))/$$name" $(EVAL_ARGS) || true; \

@@ -122,6 +122,7 @@ def test_all_passes(runner):
     assert out.count("── summary ──") == 1
     calls = runner.calls()
     assert "--max-cost-usd 20" in calls
+    assert "--scaffold" in calls
     generated = calls.index("tools/build_routing_evals.py stand-in")
     assert generated < calls.index("claude plugin eval")
 

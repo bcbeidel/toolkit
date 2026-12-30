@@ -42,6 +42,11 @@ class TestTable:
             assert not named, f"{prompt!r} names a skill"
             assert not re.search(r"(?:^|\s)[~/]", prompt), f"{prompt!r} has a path"
 
+    def test_named_scripts_have_samples(self, table):
+        prompts = " ".join(r["prompt"] for r in read(table))
+        named = set(re.findall(r"\b[\w-]+\.sh\b", prompts))
+        assert named == {p.name for p in table.parent.glob("files/*")}
+
     def test_skills_exist(self, table):
         for row in read(table):
             named = row["not"].split()
