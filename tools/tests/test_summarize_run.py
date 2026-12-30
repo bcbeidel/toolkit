@@ -41,9 +41,13 @@ def test_tests(tmp_path, status, last_line, expected, code):
 
 
 def write_eval(
-    root: Path, runs: list[dict], partial: bool = False, name: str = "c1"
+    root: Path,
+    runs: list[dict],
+    partial: bool = False,
+    name: str = "c1",
+    planned: int | None = None,
 ) -> None:
-    case = {"name": name, "runsPerCase": len(runs), "arms": {"with": runs}}
+    case = {"name": name, "runsPerCase": planned or len(runs), "arms": {"with": runs}}
     (root / "build").mkdir()
     (root / "build" / "aggregate-result.json").write_text(
         json.dumps({"partial": partial, "cases": [case]})
@@ -94,6 +98,19 @@ def test_routing_needs_8_of_10(tmp_path, runs, expected):
     rc, out = summarize("--evals", tmp_path, "build")
     assert f"routing-c1: {expected}" in out
     assert rc == (0 if expected == "passed" else 1)
+
+
+@pytest.mark.parametrize(
+    ("run", "partial", "expected"),
+    [
+        (OK, False, "passed (1 of 1 "),
+        (WRONG, False, "failed (0 of 1 "),
+        (OK, True, "didn't run (1 of 10 "),  # the cost cap stopped the other 9
+    ],
+)
+def test_runs_override_is_not_in_runs_per_case(tmp_path, run, partial, expected):
+    write_eval(tmp_path, [run], partial, name="routing-c1", planned=10)
+    assert f"routing-c1: {expected}" in summarize("--evals", tmp_path, "build")[1]
 
 
 def test_turn_limit_is_still_an_error_for_other_evals(tmp_path):

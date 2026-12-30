@@ -52,13 +52,15 @@ def judge_tests(log: Path, status: int) -> tuple[str, str]:
     return DIDNT_RUN, last
 
 
-def judge_routing_case(case: dict) -> tuple[str, str]:
+def judge_routing_case(case: dict, partial: bool) -> tuple[str, str]:
     """At least 80% of the planned runs must load the right skill."""
-    planned = int(case.get("runsPerCase") or 0)
+    runs = (case.get("arms") or {}).get("with") or []
+    # runsPerCase ignores --runs, so trust it only when some runs never started.
+    planned = int(case.get("runsPerCase") or 0) if partial else len(runs)
     needed = (planned * 8 + 9) // 10
     passed = failed = 0
     errors = []
-    for run in (case.get("arms") or {}).get("with") or []:
+    for run in runs:
         error = str(run.get("error") or "")
         # Routing runs stop at the turn limit on purpose, and are still graded.
         if error and not (TURN_LIMIT in error.lower() and run.get("graders")):
@@ -77,9 +79,9 @@ def judge_routing_case(case: dict) -> tuple[str, str]:
     return DIDNT_RUN, detail
 
 
-def judge_case(case: dict) -> tuple[str, str]:
+def judge_case(case: dict, partial: bool = False) -> tuple[str, str]:
     if str(case.get("name")).startswith("routing-"):
-        return judge_routing_case(case)
+        return judge_routing_case(case, partial)
     runs = (case.get("arms") or {}).get("with") or []
     errors = [r["error"] for r in runs if r.get("error")]
     ran = [r for r in runs if not r.get("error")]
@@ -99,10 +101,12 @@ def judge_eval(path: Path) -> list[tuple[str, str, str]]:
     data = _load(path)
     if data is None:
         return [("all cases", DIDNT_RUN, "no readable results")]
+    partial = bool(data.get("partial"))
     rows = [
-        (str(case.get("name")), *judge_case(case)) for case in data.get("cases") or []
+        (str(case.get("name")), *judge_case(case, partial))
+        for case in data.get("cases") or []
     ]
-    if data.get("partial"):
+    if partial:
         rows.append(("the rest", DIDNT_RUN, "stopped early (cost cap or interrupted)"))
     return rows or [("all cases", DIDNT_RUN, "the results hold no cases")]
 
