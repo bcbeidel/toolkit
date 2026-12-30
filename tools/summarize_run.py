@@ -27,6 +27,7 @@ PASSED = "passed"
 FAILED = "failed"
 DIDNT_RUN = "didn't run"
 HIGH = ("CRITICAL", "HIGH")
+TURN_LIMIT = "maximum number of turns"
 
 
 def _load(path: Path) -> dict | None:
@@ -51,7 +52,34 @@ def judge_tests(log: Path, status: int) -> tuple[str, str]:
     return DIDNT_RUN, last
 
 
+def judge_routing_case(case: dict) -> tuple[str, str]:
+    """At least 80% of the planned runs must load the right skill."""
+    planned = int(case.get("runsPerCase") or 0)
+    needed = (planned * 8 + 9) // 10
+    passed = failed = 0
+    errors = []
+    for run in (case.get("arms") or {}).get("with") or []:
+        error = str(run.get("error") or "")
+        # Routing runs stop at the turn limit on purpose, and are still graded.
+        if error and not (TURN_LIMIT in error.lower() and run.get("graders")):
+            errors.append(error)
+        elif run.get("passed") is True:
+            passed += 1
+        else:
+            failed += 1
+    detail = f"{passed} of {planned} runs passed, needs {needed}"
+    if errors:
+        detail += f"; {len(errors)} didn't run: {errors[0][:200]}"
+    if planned and passed >= needed:
+        return PASSED, detail
+    if failed > planned - needed:
+        return FAILED, detail
+    return DIDNT_RUN, detail
+
+
 def judge_case(case: dict) -> tuple[str, str]:
+    if str(case.get("name")).startswith("routing-"):
+        return judge_routing_case(case)
     runs = (case.get("arms") or {}).get("with") or []
     errors = [r["error"] for r in runs if r.get("error")]
     ran = [r for r in runs if not r.get("error")]

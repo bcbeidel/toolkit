@@ -40,12 +40,13 @@ def test_tests(tmp_path, status, last_line, expected, code):
     assert rc == code
 
 
-def write_eval(root: Path, runs: list[dict], partial: bool = False) -> None:
+def write_eval(
+    root: Path, runs: list[dict], partial: bool = False, name: str = "c1"
+) -> None:
+    case = {"name": name, "runsPerCase": len(runs), "arms": {"with": runs}}
     (root / "build").mkdir()
     (root / "build" / "aggregate-result.json").write_text(
-        json.dumps(
-            {"partial": partial, "cases": [{"name": "c1", "arms": {"with": runs}}]}
-        )
+        json.dumps({"partial": partial, "cases": [case]})
     )
 
 
@@ -65,6 +66,39 @@ def test_eval_results(tmp_path, runs, expected, code):
     rc, out = summarize("--evals", tmp_path, "build")
     assert expected in out
     assert rc == code
+
+
+LIMIT = "exit 1: Reached maximum number of turns (3)"
+STOPPED_OK = {"passed": True, "error": LIMIT, "graders": [{"passed": True}]}
+STOPPED_WRONG = {"passed": False, "error": LIMIT, "graders": [{"passed": False}]}
+UNGRADED = {"passed": False, "error": LIMIT, "graders": []}
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ([OK] * 8 + [WRONG] * 2, "passed"),
+        ([OK] * 7 + [WRONG] * 3, "failed"),
+        ([OK] * 8 + [ERRORED] * 2, "passed"),
+        ([OK] * 7 + [WRONG] + [ERRORED] * 2, "didn't run"),
+        ([STOPPED_OK] * 10, "passed"),
+        ([STOPPED_OK] * 7 + [STOPPED_WRONG] * 3, "failed"),
+        ([UNGRADED] * 10, "didn't run"),
+        ([OK], "passed"),
+        ([WRONG], "failed"),
+        ([], "didn't run"),
+    ],
+)
+def test_routing_needs_8_of_10(tmp_path, runs, expected):
+    write_eval(tmp_path, runs, name="routing-c1")
+    rc, out = summarize("--evals", tmp_path, "build")
+    assert f"routing-c1: {expected}" in out
+    assert rc == (0 if expected == "passed" else 1)
+
+
+def test_turn_limit_is_still_an_error_for_other_evals(tmp_path):
+    write_eval(tmp_path, [STOPPED_OK])
+    assert "c1: didn't run" in summarize("--evals", tmp_path, "build")[1]
 
 
 def test_partial_eval_is_not_a_pass(tmp_path):
