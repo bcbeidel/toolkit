@@ -1,0 +1,13 @@
+id,prompt,expect,not
+build-nightly-backup,I need a shell script that backs up our Postgres database every night and deletes dumps older than 14 days. Can you write it?,build-bash-script,check-bash-script build-python-script
+build-rename-photos,Write me a little bash tool that renames every photo in a folder by the date it was taken.,build-bash-script,build-python-script
+build-team-commands,"Turn these three commands into a proper script I can hand to my team: git fetch --all, git checkout main, git pull --ff-only.",build-bash-script,build-makefile build-python-script
+build-disk-alert,Can you put together a .sh that warns me when any disk goes over 90% full?,build-bash-script,build-hook build-python-script
+check-before-merge,Can you review cleanup.sh before I merge it?,check-bash-script,build-bash-script check-python-script
+check-spaces-in-names,I think backup.sh breaks when a filename has spaces in it. Can you check it for quoting problems?,check-bash-script,build-bash-script
+check-good-practice,Does release.sh follow good shell scripting practice?,check-bash-script,check-python-script check-hook
+check-written-in-a-hurry,I wrote sync-files.sh in a hurry. Can you go through it and tell me what needs fixing?,check-bash-script,build-bash-script check-python-script
+none-safe-for-prod,Is deploy.sh safe to run in production? Look for anything that could go wrong.,none,
+none-explain-pipefail,What does set -o pipefail do in bash?,none,
+none-find-big-files,What's the command to find files over 1 GB on my Mac?,none,
+none-permission-denied,"Why does my shell say ""permission denied"" when I run ./install.sh?",none,
