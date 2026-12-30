@@ -81,6 +81,7 @@ test: ## Run every test (free)
 
 eval: ## Run the evals (PAID: needs CONFIRM=yes; EVAL_ARGS="..." for extra flags)
 	$(call require_confirm,eval,'  $(EVAL_PLAN)')
+	@$(PYTHON) tools/build_routing_evals.py $(EVAL_PLUGINS)
 	@found="$$($(CLAUDE) --version 2>/dev/null | awk '{print $$1}')"; \
 	if [[ "$$found" != "$(CLAUDE_CODE_VERSION)" ]]; then \
 		echo "warning: claude is $${found:-missing}, but versions.mk pins $(CLAUDE_CODE_VERSION)" >&2; \

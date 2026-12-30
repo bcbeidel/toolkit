@@ -226,6 +226,7 @@ scan-output/
 # Test and eval output
 suite-output/
 plugins/*/evals/results/
+plugins/*/evals/routing/
 
 # macOS
 .DS_Store

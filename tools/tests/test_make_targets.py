@@ -79,7 +79,7 @@ class Runner:
             "SKILL_SCANNER": self.tmp / "scanner",
             "RUN_DIR": self.tmp / "run",
             "SCAN_OUTPUT_DIR": self.tmp / "scan-output",
-            "EVAL_PLUGINS": "build",
+            "EVAL_PLUGINS": "stand-in",  # not a real plugin: its cases would be rebuilt
             "PLUGIN": "wiki",
             **overrides,
         }
@@ -117,10 +117,13 @@ def test_all_passes(runner):
     rc, out = runner.make("all", "CONFIRM=yes")
     assert rc == 0, out
     assert "Tests: passed" in out
-    assert "build, c1: passed" in out
+    assert "stand-in, c1: passed" in out
     assert "wiki: passed" in out
     assert out.count("── summary ──") == 1
-    assert "--max-cost-usd 20" in runner.calls()
+    calls = runner.calls()
+    assert "--max-cost-usd 20" in calls
+    generated = calls.index("tools/build_routing_evals.py stand-in")
+    assert generated < calls.index("claude plugin eval")
 
 
 def test_failing_tests_fail_all(runner):
@@ -128,7 +131,7 @@ def test_failing_tests_fail_all(runner):
     rc, out = runner.make("all", "CONFIRM=yes")
     assert rc != 0
     assert "Tests: failed" in out
-    assert "build, c1: passed" in out
+    assert "stand-in, c1: passed" in out
 
 
 def test_failing_eval_and_scan_only_inform(runner):
@@ -136,7 +139,7 @@ def test_failing_eval_and_scan_only_inform(runner):
     runner.scans([{"severity": "HIGH", "title": "Bad thing"}], 1)
     rc, out = runner.make("all", "CONFIRM=yes")
     assert rc == 0, out
-    assert "build, c1: failed" in out
+    assert "stand-in, c1: failed" in out
     assert "wiki: failed" in out
     assert out.index("Bad thing") < out.index("Tests: passed")
 

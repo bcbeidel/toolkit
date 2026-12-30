@@ -40,7 +40,7 @@ class TestTable:
         for prompt in prompts:
             named = [s for s in skills(table) if s in prompt]
             assert not named, f"{prompt!r} names a skill"
-            assert not re.search(r"(?:^|\s)[~/]", prompt), f"{prompt!r} has a local path"
+            assert not re.search(r"(?:^|\s)[~/]", prompt), f"{prompt!r} has a path"
 
     def test_skills_exist(self, table):
         for row in read(table):
